@@ -4,6 +4,12 @@ import CommentSection from "../../components/CommentSection.astro";
 import { getCollection, render } from "astro:content";
 import { Image } from "astro:assets";
 import { getPhotos, getVideos } from "../../lib/media";
+import articleLinks from "../../data/article-links.json";
+
+type ArticleLink = { label: string; url: string } & (
+  | { kind: "affiliate"; imageHtml?: string }
+  | { kind: "recommendation"; image?: { src: string; alt: string } }
+);
 
 export async function getStaticPaths() {
   const posts = await getCollection("blog");
@@ -15,6 +21,11 @@ export async function getStaticPaths() {
 
 const { post } = Astro.props;
 const { Content } = await render(post);
+const articleLink = (articleLinks as Record<string, ArticleLink | undefined>)[post.id];
+const linkUrl = articleLink?.url.startsWith("https://") ? articleLink.url : undefined;
+const imageHtml = linkUrl && articleLink?.kind === "affiliate" ? articleLink.imageHtml : undefined;
+const isRecommendation = articleLink?.kind === "recommendation";
+const recommendationImage = linkUrl && isRecommendation ? articleLink.image : undefined;
 
 const d = post.data.date;
 const fmt = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
@@ -30,7 +41,11 @@ const postVideos = post.data.videos
   .filter((v) => v !== undefined);
 ---
 
-<Layout title={`${post.data.title} | Shuichi Tani`} description={post.data.description}>
+<Layout
+  title={`${post.data.title} | Shuichi Tani`}
+  description={post.data.description}
+  allowRakutenAffiliateImages={Boolean(imageHtml)}
+>
   <article>
     <header class="post-header">
       <h1>{post.data.title}</h1>
@@ -100,6 +115,47 @@ const postVideos = post.data.videos
     <img id="post-lightbox-image" alt="" />
   </dialog>
 
+  {
+    (linkUrl || import.meta.env.DEV) && (
+      <p
+        class:list={[
+          "article-link",
+          "glass",
+          { "article-link--preview": !linkUrl, "article-link--with-image": imageHtml || recommendationImage },
+        ]}
+        id={isRecommendation ? "article-recommendation" : "article-ad"}
+      >
+        {imageHtml && (
+          <span class="article-link-image" role="group" aria-label={`${articleLink?.label}（商品画像）`}>
+            {/* 楽天公式の画像リンクHTMLを、リポジトリ内の設定からそのまま掲載する。 */}
+            <Fragment set:html={imageHtml} />
+          </span>
+        )}
+        {recommendationImage && (
+          <span class="article-link-image">
+            <img
+              class="article-link-thumbnail"
+              src={recommendationImage.src}
+              alt={recommendationImage.alt}
+              width="64"
+              height="64"
+              loading="lazy"
+              decoding="async"
+            />
+          </span>
+        )}
+        <span class="article-link-copy">
+          <span class="article-link-label">{isRecommendation ? "おすすめの豆" : "広告"}</span>
+          {linkUrl ? (
+            <a href={linkUrl} rel={isRecommendation ? undefined : "sponsored"}>{articleLink?.label}</a>
+          ) : (
+            <span>『雪国』を楽天ブックスで見る（表示例）</span>
+          )}
+        </span>
+      </p>
+    )
+  }
+
   <CommentSection />
 
   <p class="back"><a href="/blog/">← 記事一覧に戻る</a></p>
@@ -153,6 +209,64 @@ const postVideos = post.data.videos
 </script>
 
 <style>
+  .article-link {
+    --glass-radius: 14px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: fit-content;
+    max-width: 100%;
+    margin: 2rem auto;
+    padding: 0.65rem 0.9rem;
+    scroll-margin-top: 6rem;
+    font-size: 0.9375rem;
+    font-weight: 400;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .article-link--preview:not(:target) {
+    display: none;
+  }
+
+  .article-link-image {
+    display: grid;
+    flex: 0 0 68px;
+    place-items: center;
+    min-height: 68px;
+  }
+
+  .article-link-thumbnail {
+    display: block;
+    border-radius: 4px;
+    object-fit: cover;
+  }
+
+  .article-link-copy {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .article-link--with-image .article-link-copy {
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .article-link-label {
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+  }
+
+  .article-link a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
   .post-header h1 {
     margin-bottom: 0.5rem;
   }

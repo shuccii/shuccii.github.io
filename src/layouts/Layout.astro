@@ -10,11 +10,12 @@ interface Props {
   title: string;
   description?: string;
   wide?: boolean;
+  allowRakutenAffiliateImages?: boolean;
   /** 検索エンジンに載せたくないページ(アクセス記録の管理ページなど) */
   noindex?: boolean;
 }
 
-const { title, description = "谷 周一の個人サイト「余白の庭」。研究、日記、写真、音楽を置いておく場所。", wide = false, noindex = false } = Astro.props;
+const { title, description = "谷 周一の個人サイト「余白の庭」。研究、日記、写真、音楽を置いておく場所。", wide = false, allowRakutenAffiliateImages = false, noindex = false } = Astro.props;
 
 const nav = [
   { href: "/", label: "TOP" },
@@ -83,7 +84,8 @@ const csp = [
   // 本番では 'unsafe-inline' を許可しない。
   scriptSrc(import.meta.env.DEV),
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob:" +
+    (allowRakutenAffiliateImages ? " https://hbb.afl.rakuten.co.jp/hgb/ https://thumbnail.image.rakuten.co.jp" : ""),
   "media-src 'self' blob:",
   "font-src 'self'",
   `frame-src ${embedOrigins.join(" ")}`,
