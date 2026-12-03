@@ -76,7 +76,7 @@ npm run privacy:check
 ```markdown
 ---
 title: "論文・アプリ・サイトの名前"
-type: "publication" # publication(出版物) / app(アプリ) / site(Webサイト)
+type: "publication" # publication(出版物) / app(アプリ) / game(ゲーム) / site(Webサイト)
 date: 2026-09-18
 description: "一覧に出る短い説明"
 url: "https://doi.org/..." # 公開ページ・DOI。空でも可

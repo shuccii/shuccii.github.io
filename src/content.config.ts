@@ -21,8 +21,8 @@ const works = defineCollection({
   loader: glob({ pattern: "**/*.md", base: "./src/content/works" }),
   schema: z.object({
     title: z.string(),
-    // publication = 論文・発表・記事、app = アプリ、site = Webサイト
-    type: z.enum(["publication", "app", "site"]).default("app"),
+    // publication = 論文・発表・記事、app = アプリ、game = ゲーム、site = Webサイト
+    type: z.enum(["publication", "app", "game", "site"]).default("app"),
     // 公開日・発表日(新しい順に並ぶ)
     date: z.coerce.date(),
     description: z.string().optional(),

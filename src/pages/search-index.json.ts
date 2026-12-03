@@ -5,6 +5,7 @@ import site from "../data/site.json";
 const workTypeLabels: Record<string, string> = {
   publication: "出版物",
   app: "アプリ",
+  game: "ゲーム",
   site: "Webサイト",
 };
 
