@@ -331,7 +331,10 @@ import Layout from "../layouts/Layout.astro";
           const detail = await response.json().catch(() => ({}));
           throw new Error(detail.message || "表示できませんでした");
         }
-        render((await response.json()) as Report, result);
+        const report = await response.json();
+        if (report?.error === "invalid_key") throw new Error("合言葉が違います");
+        if (report?.error === "locked") throw new Error("試行回数の上限に達しました。15分後に再度お試しください。");
+        render(report as Report, result);
         status.className = "form-status success";
         status.textContent = "";
       } catch (error) {

@@ -597,6 +597,18 @@ begin
 end;
 $$;
 
+-- サイト全体の失敗回数。匿名ロールには直接権限を与えない。
+create schema if not exists site_private;
+revoke all on schema site_private from public, anon, authenticated;
+create table if not exists site_private.visit_auth_guard (
+  id boolean primary key default true check (id),
+  failures integer not null default 0,
+  locked_until timestamptz
+);
+alter table site_private.visit_auth_guard enable row level security;
+revoke all on site_private.visit_auth_guard from public, anon, authenticated;
+insert into site_private.visit_auth_guard(id) values (true) on conflict (id) do nothing;
+
 -- 集計の読み出し。合言葉が一致したときだけ結果を返す。
 create or replace function public.get_site_visit_report(
   p_admin_key text,
@@ -612,14 +624,32 @@ declare
   v_days integer := least(greatest(coalesce(p_days, 30), 1), 730);
   v_since timestamptz;
   v_result jsonb;
+  v_failures integer;
+  v_locked_until timestamptz;
 begin
+  select failures, locked_until into v_failures, v_locked_until
+    from site_private.visit_auth_guard where id = true for update;
+  if not found then
+    return jsonb_build_object('error', 'locked');
+  end if;
+  if v_locked_until > clock_timestamp() then
+    return jsonb_build_object('error', 'locked');
+  end if;
+  if v_locked_until is not null then
+    v_failures := 0;
+    update site_private.visit_auth_guard set failures = 0, locked_until = null where id = true;
+  end if;
   if not exists (
     select 1 from public.site_admin_keys
     where name = 'visits' and key_hash = v_hash
   ) then
-    -- DB接続を占有する待機は行わない。長い管理用合言葉を使う。
-    raise exception '合言葉が違います';
+    update site_private.visit_auth_guard
+      set failures = v_failures + 1,
+          locked_until = case when v_failures + 1 >= 5 then clock_timestamp() + interval '15 minutes' else null end
+      where id = true;
+    return jsonb_build_object('error', 'invalid_key');
   end if;
+  update site_private.visit_auth_guard set failures = 0, locked_until = null where id = true;
 
   v_since := now() - make_interval(days => v_days);
 

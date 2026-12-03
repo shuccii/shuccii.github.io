@@ -52,7 +52,7 @@ const thumbnail = getWorkImage(work.data.image);
         {
           work.data.url && (
             <a href={work.data.url} target="_blank" rel="noopener noreferrer">
-              {work.data.type === "publication" ? "本文・DOI ↗" : "公開ページ ↗"}
+              {work.data.url.includes("doi.org") ? "本文・DOI ↗" : "公開ページ ↗"}
             </a>
           )
         }

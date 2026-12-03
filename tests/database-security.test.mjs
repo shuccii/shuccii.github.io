@@ -116,7 +116,7 @@ test('legacy replacement migration keeps limits and repeated setup is safe', asy
 test('wrong report key returns without deliberate database sleep', async (t) => {
   const db = await database(t);
   await db.exec("set statement_timeout = '200ms'");
-  await assert.rejects(rpc(db,'anon','select get_site_visit_report($1,30)',['wrong-key']), /合言葉が違います/);
+  assert.equal((await rpc(db,'anon','select get_site_visit_report($1,30) as report',['wrong-key'])).rows[0].report.error, 'invalid_key');
   const definition = (await db.query("select pg_get_functiondef('public.get_site_visit_report(text,integer)'::regprocedure) as code")).rows[0].code;
   assert.doesNotMatch(definition, /pg_sleep\s*\(/i);
 });
@@ -165,5 +165,17 @@ test('visit details, returning flag and duration are stored only in sanitized fo
   assert.deepEqual(report.sessions, { total: 2, returning: 1, new: 1 });
   assert.equal(report.referrers[0].referrer_host, 'www.google.com');
   assert.equal(report.devices[0].device, 'mobile');
-  await assert.rejects(rpc(db, 'anon', 'select get_site_visit_report($1, 30)', ['wrong-key']), /合言葉が違います/);
+  assert.equal((await rpc(db, 'anon', 'select get_site_visit_report($1, 30) as report', ['wrong-key'])).rows[0].report.error, 'invalid_key');
+});
+
+test('visit report locks after five failed attempts and recovers after fifteen minutes', async (t) => {
+  const db = await database(t);
+  await db.query("insert into site_admin_keys(name,key_hash) values ('visits', encode(extensions.digest($1,'sha256'),'hex'))", ['correct-key']);
+  const report = async key => (await rpc(db, 'anon', 'select get_site_visit_report($1,30) as report', [key])).rows[0].report;
+  for (let i=0; i<5; i++) assert.equal((await report('wrong-'+i)).error, 'invalid_key');
+  assert.equal((await report('correct-key')).error, 'locked');
+  await db.exec("update site_private.visit_auth_guard set locked_until = clock_timestamp() - interval '1 second'");
+  assert.equal((await report('correct-key')).total, 0);
+  assert.equal((await report('wrong')).error, 'invalid_key');
+  assert.equal((await report('correct-key')).total, 0);
 });

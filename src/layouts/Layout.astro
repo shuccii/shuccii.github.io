@@ -3,6 +3,7 @@ import { getBackgroundMedia } from "../lib/media";
 import VisitLogger from "../components/VisitLogger.astro";
 import { getImage } from "astro:assets";
 import initialBackgroundSource from "../assets/backgrounds/bg-city-dusk.jpg";
+import SupportLink from "../components/SupportLink.astro";
 import site from "../data/site.json";
 import { scriptSrc } from "../../scripts/build-safety.mjs";
 
@@ -342,6 +343,7 @@ const activeSns = snsDefs.filter((s) => (sns[s.key] ?? "").trim() !== "");
             target="_blank"
             rel="noopener noreferrer">GitHub</a
           >
+          <SupportLink footer />
         </p>
       </div>
     </footer>

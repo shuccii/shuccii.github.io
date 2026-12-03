@@ -62,6 +62,9 @@
     "apple1": "https://music.apple.com/jp/playlist/%E3%82%A2%E3%82%B8%E3%82%AB%E3%83%B3-%E3%81%8A%E3%81%99%E3%81%99%E3%82%81%E6%9B%B2/pl.u-8aAVE39ioX8KYzr",
     "apple2": "https://music.apple.com/jp/playlist/2026-%E6%98%A5%E5%A4%8F/pl.u-6mo4rmKsB7NDkY9"
   },
+  "support": {
+    "ofuseUrl": ""
+  },
   "sns": {
     "instagram": "https://www.instagram.com/shu_ssaw?igsh=MWg4aHlmcW8zdWhlYg%3D%3D&utm_source=qr",
     "x": "",

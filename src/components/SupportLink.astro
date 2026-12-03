@@ -1,0 +1,15 @@
+---
+import site from "../data/site.json";
+
+interface Props {
+  footer?: boolean;
+}
+
+const { footer = false } = Astro.props;
+const url = URL.parse(site.support.ofuseUrl);
+const href = url?.origin === "https://ofuse.me" && url.pathname !== "/" ? url.href : null;
+---
+
+{href && (footer
+  ? <> · <a href={href}>OSS開発を応援する（OFUSE）</a></>
+  : <li><a href={href}>OSS開発を応援する（OFUSE）</a></li>)}
