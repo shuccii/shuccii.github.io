@@ -3,9 +3,9 @@ title: "ちょけダビ"
 type: "game"
 date: 2026-12-08
 description: "みんなで同じレースに賭けて、同じ画面で観戦する、ちょっとふざけた競馬ゲーム。ブラウザでそのまま遊べる。"
-url: "https://claude.ai/artifact/Nx9H8FAveMnGySmgtyURBP"
+url: "https://shuccii.itch.io/chokedabi"
 repo: ""
-venue: "Claude 公開ページ(ブラウザ・PC/スマホ)"
+venue: "itch.io(ブラウザ・PC/スマホ)"
 tech: ["JavaScript", "Three.js", "HTML/CSS"]
 tags: ["ゲーム", "ブラウザゲーム", "3D", "マルチプレイ"]
 image: "chokedabi.jpg"
