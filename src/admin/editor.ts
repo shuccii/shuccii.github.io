@@ -1,5 +1,6 @@
 import { applySiteEdits } from "../lib/site-edits";
 import { stripLocationMetadata } from "../lib/media-strip.js";
+import { toEmbed } from "../lib/music-embed";
 
 // 公開版はPATでGitHub保存、開発版の紹介文はローカルへ保存。
 // 秘密はメモリだけに保持し、ブラウザストレージには書かない。
@@ -57,6 +58,7 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
           <label>説明（一覧用）<input name="description" maxlength="200" /></label>
           <label>タグ（カンマ区切り）<input name="tags" placeholder="日記, 研究" /></label>
           <label>本文<textarea name="body" required rows="14" placeholder="# 見出し\n\n本文をMarkdownで書けます。"></textarea></label>
+          <label>音楽（任意・Spotify / Apple Musicの共有URL。複数は改行で区切る）<textarea name="music" rows="2" placeholder="https://open.spotify.com/track/..."></textarea></label>
           <label>画像・動画を添付<input name="media" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" multiple /></label>
           <button type="submit">記事を公開</button>
           <button id="blog-edit-cancel" type="button" hidden>新規投稿に戻る</button>
@@ -363,7 +365,7 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
     };
     return {
       title: text("title"), date: value("date"), description: text("description"), tags: array("tags"),
-      photos: array("photos"), videos: array("videos"), body: matched?.[2]?.trim() ?? "",
+      photos: array("photos"), videos: array("videos"), music: array("music"), body: matched?.[2]?.trim() ?? "",
       type: text("type"), url: text("url"), repo: text("repo"), venue: text("venue"),
       tech: array("tech"), image: text("image"),
     };
@@ -402,6 +404,7 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
         blogForm.querySelector<HTMLInputElement>('input[name="description"]')!.value = post.description;
         blogForm.querySelector<HTMLInputElement>('input[name="tags"]')!.value = post.tags.join(", ");
         blogForm.querySelector<HTMLTextAreaElement>('textarea[name="body"]')!.value = post.body;
+        blogForm.querySelector<HTMLTextAreaElement>('textarea[name="music"]')!.value = post.music.join("\n");
         blogHeading.textContent = "ブログ記事を編集";
         blogNote.textContent = `添付済み: ${[...post.photos, ...post.videos].join(", ") || "なし"}`;
         blogNote.hidden = false;
@@ -451,8 +454,14 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
     const description = String(fields.get("description") ?? "").trim();
     const body = String(fields.get("body") ?? "").trim();
     const tags = String(fields.get("tags") ?? "").split(",").map((tag) => tag.trim()).filter(Boolean);
+    const music = String(fields.get("music") ?? "").split(/\s+/).map((url) => url.trim()).filter(Boolean);
     const files = Array.from(form.querySelector<HTMLInputElement>('input[name="media"]')!.files ?? []);
     if (!title || !date || !body) return;
+    const invalidMusic = music.filter((url) => !toEmbed(url));
+    if (invalidMusic.length > 0) {
+      alert(`音楽のURLは Spotify か Apple Music の共有リンクを貼ってください:\n${invalidMusic.join("\n")}`);
+      return;
+    }
     const token = await getGithubToken();
     if (!token) return;
     setFormBusy(form, true, editingPost ? "保存中…" : "公開中…");
@@ -463,7 +472,7 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
       const path = editingPost?.path ?? `src/content/blog/${date}-${slugBase}-${Date.now().toString().slice(-6)}.md`;
       const photos = [...(editingPost?.photos ?? []), ...uploaded.filter((file) => file.kind === "photo").map((file) => file.name)];
       const videos = [...(editingPost?.videos ?? []), ...uploaded.filter((file) => file.kind === "video").map((file) => file.name)];
-      const markdown = `---\ntitle: ${JSON.stringify(title)}\ndate: ${date}\ndescription: ${JSON.stringify(description)}\ntags: ${JSON.stringify(tags)}\nphotos: ${JSON.stringify(photos)}\nvideos: ${JSON.stringify(videos)}\n---\n\n${body}\n`;
+      const markdown = `---\ntitle: ${JSON.stringify(title)}\ndate: ${date}\ndescription: ${JSON.stringify(description)}\ntags: ${JSON.stringify(tags)}\nphotos: ${JSON.stringify(photos)}\nvideos: ${JSON.stringify(videos)}\nmusic: ${JSON.stringify(music)}\n---\n\n${body}\n`;
       await putGithubFile(path, encodeBase64(markdown), token, editingPost ? "content: update blog post" : "content: publish blog post");
       const updated = Boolean(editingPost);
       resetBlogForm();

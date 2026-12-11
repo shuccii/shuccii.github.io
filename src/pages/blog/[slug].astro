@@ -5,6 +5,7 @@ import { getCollection, render } from "astro:content";
 import { Image } from "astro:assets";
 import { getPhotos, getVideos } from "../../lib/media";
 import articleLinks from "../../data/article-links.json";
+import { toEmbed } from "../../lib/music-embed";
 
 type ArticleLink = { label: string; url: string } & (
   | { kind: "affiliate"; imageHtml?: string }
@@ -39,6 +40,10 @@ const postPhotos = post.data.photos
 const postVideos = post.data.videos
   .map((file) => allVideos.find((v) => v.file === file))
   .filter((v) => v !== undefined);
+// frontmatter の music(Spotify / Apple Music のURL)を埋め込みプレイヤーに変換する
+const postMusic = post.data.music
+  .map((url) => toEmbed(url))
+  .filter((embed) => embed !== null);
 ---
 
 <Layout
@@ -64,6 +69,31 @@ const postVideos = post.data.videos
     <div class="post-body">
       <Content />
     </div>
+
+    {
+      postMusic.length > 0 && (
+        <section class="post-media post-music">
+          <h2>
+            <span class="en">Music</span>この記事の音楽
+          </h2>
+          <div class="music-list">
+            {postMusic.map((embed, i) => (
+              <figure class="glass">
+                <iframe
+                  src={embed.src}
+                  height={embed.height}
+                  width="100%"
+                  frameborder="0"
+                  allow="autoplay *; encrypted-media *; fullscreen *; clipboard-write"
+                  loading="lazy"
+                  title={`${embed.service} player ${i + 1}`}
+                />
+              </figure>
+            ))}
+          </div>
+        </section>
+      )
+    }
 
     {
       postPhotos.length > 0 && (
@@ -319,6 +349,23 @@ const postVideos = post.data.videos
 
   .post-photo-zoom:hover :global(img) {
     opacity: 0.85;
+  }
+
+  .music-list {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .music-list figure {
+    --glass-radius: 14px;
+    margin: 0;
+    padding: 0.4rem;
+  }
+
+  .music-list iframe {
+    display: block;
+    border: 0;
+    border-radius: 12px;
   }
 
   .video-grid {

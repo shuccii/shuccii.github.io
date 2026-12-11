@@ -13,6 +13,9 @@ const blog = defineCollection({
     photos: z.array(z.string()).default([]),
     // src/assets/videos/ 内のファイル名(例: videos: ["demo.mp4"])
     videos: z.array(z.string()).default([]),
+    // 記事に付ける音楽(任意)。Spotify / Apple Music の共有URL
+    // (例: music: ["https://open.spotify.com/track/xxxx"])。空なら何も出ない
+    music: z.array(z.string()).default([]),
   }),
 });
 
