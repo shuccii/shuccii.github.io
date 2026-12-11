@@ -107,6 +107,20 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
     "X-GitHub-Api-Version": "2022-11-28",
   });
 
+  // GitHub API の呼び出し。401(PATが無効・期限切れ・入力ミス)のときは、
+  // 記憶したトークンを捨てて、次の操作で入力し直せるようにする。
+  const githubFetch = async (input: string, init: RequestInit) => {
+    const response = await fetch(input, init);
+    if (response.status === 401) {
+      tokens.delete(tokenKey);
+      throw new Error(
+        "GitHubのトークン(PAT)が受け付けられませんでした (401)。\n" +
+          "期限切れ・削除済み・入力ミスのどれかです。GitHubで新しいPATを作り、もう一度操作すると入力画面が出ます。",
+      );
+    }
+    return response;
+  };
+
   const encodeBase64 = (value: string) => {
     return encodeBytesBase64(new TextEncoder().encode(value));
   };
@@ -124,14 +138,14 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
   const putGithubFile = async (path: string, content: string, token: string, message: string) => {
     const url = githubUrl(path);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const existing = await fetch(`${url}?ref=main&cacheBust=${Date.now()}`, {
+      const existing = await githubFetch(`${url}?ref=main&cacheBust=${Date.now()}`, {
         headers: authHeaders(token), cache: "no-store",
       });
       let sha;
       if (existing.ok) sha = (await existing.json()).sha;
       else if (existing.status !== 404) throw new Error(`保存先を確認できませんでした (${existing.status})`);
 
-      const result = await fetch(url, {
+      const result = await githubFetch(url, {
         method: "PUT",
         headers: { ...authHeaders(token), "Content-Type": "application/json" },
         body: JSON.stringify({ message, content, ...(sha ? { sha } : {}), branch: "main" }),
@@ -144,7 +158,7 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
   };
 
   const getGithubTextFile = async (path: string, token: string) => {
-    const response = await fetch(`${githubUrl(path)}?ref=main&cacheBust=${Date.now()}`, {
+    const response = await githubFetch(`${githubUrl(path)}?ref=main&cacheBust=${Date.now()}`, {
       headers: authHeaders(token), cache: "no-store",
     });
     if (!response.ok) throw new Error(`GitHubからファイルを取得できませんでした (${response.status})`);
@@ -157,12 +171,12 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
   const deleteGithubFile = async (path: string, token: string, message: string) => {
     const url = githubUrl(path);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const existing = await fetch(`${url}?ref=main&cacheBust=${Date.now()}`, {
+      const existing = await githubFetch(`${url}?ref=main&cacheBust=${Date.now()}`, {
         headers: authHeaders(token), cache: "no-store",
       });
       if (!existing.ok) throw new Error(`削除対象を確認できませんでした (${existing.status})`);
       const file = await existing.json();
-      const result = await fetch(url, {
+      const result = await githubFetch(url, {
         method: "DELETE",
         headers: { ...authHeaders(token), "Content-Type": "application/json" },
         body: JSON.stringify({ message, sha: file.sha, branch: "main" }),
@@ -212,7 +226,7 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
   const saveToGithub = async (changes: Record<string, string>, token: string) => {
     const url = `${githubApi}${githubFile}`;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const fileRes = await fetch(`${url}?ref=main&cacheBust=${Date.now()}`, {
+      const fileRes = await githubFetch(`${url}?ref=main&cacheBust=${Date.now()}`, {
         headers: authHeaders(token),
         cache: "no-store",
       });
@@ -225,7 +239,7 @@ if (document.querySelector("[data-edit]") || contentAuthoringPage) {
         Uint8Array.from(atob(file.content.replace(/\n/g, "")), (char) => char.charCodeAt(0)),
       ));
       const updated = applySiteEdits(data, changes);
-      const updateRes = await fetch(url, {
+      const updateRes = await githubFetch(url, {
         method: "PUT",
         headers: { ...authHeaders(token), "Content-Type": "application/json" },
         body: JSON.stringify({
