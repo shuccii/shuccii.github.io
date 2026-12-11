@@ -43,6 +43,13 @@ test('normal anonymous comment/reply/like, private feedback and protected visit 
   await db.query(`insert into site_admin_keys(name,key_hash) values ('visits', encode(extensions.digest($1,'sha256'),'hex'))`, ['local-test-passphrase']);
   const result = await rpc(db, 'anon', 'select get_site_visit_report($1, 30) as report', ['local-test-passphrase']);
   assert.equal(result.rows[0].report.total, 1);
+  // GOOD はページごとの数だけを返し、押した人のキーは返さない
+  await rpc(db, 'anon', 'select * from toggle_site_like($1,$2)', ['blog/test', randomUUID()]);
+  await rpc(db, 'anon', 'select * from toggle_site_like($1,$2)', ['blog/test', randomUUID()]);
+  await rpc(db, 'anon', 'select * from toggle_site_like($1,$2)', ['blog/other', randomUUID()]);
+  const likes = (await rpc(db, 'anon', 'select get_site_visit_report($1, 30) as report', ['local-test-passphrase'])).rows[0].report.likes;
+  assert.deepEqual(likes.map(row => [row.page_id, row.total, row.recent]), [['blog/test', 2, 2], ['blog/other', 1, 1]]);
+  assert.ok(likes.every(row => !('voter_key' in row)));
   for (const table of ['site_feedback', 'site_visits', 'site_admin_keys', 'site_private.write_events']) {
     await assert.rejects(rpc(db, 'anon', `select * from ${table}`), /permission denied/);
   }

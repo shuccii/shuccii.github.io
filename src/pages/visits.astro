@@ -65,6 +65,10 @@ import Layout from "../layouts/Layout.astro";
     is_landing?: boolean | null;
     is_returning?: boolean | null;
     duration_seconds?: number | null;
+    page_id?: string | null;
+    total?: number;
+    recent?: number;
+    last_liked?: string | null;
   };
 
   type Report = {
@@ -81,6 +85,8 @@ import Layout from "../layouts/Layout.astro";
     regions: Row[];
     cities: Row[];
     pages: Row[];
+    // ページごとの GOOD 数。DB の関数を更新するまでは返ってこない
+    likes?: Row[];
     recent: Row[];
   };
 
@@ -151,6 +157,13 @@ import Layout from "../layouts/Layout.astro";
       </div>
     </section>`;
   }
+
+  /** GOOD の page_id(例: blog/2026-12-03-...)を読める形にする。空ならトップ */
+  const likePageLabel = (pageId: string) => {
+    let label = pageId;
+    try { label = decodeURIComponent(pageId); } catch { /* そのまま */ }
+    return label ? `/${label}/` : "/(トップ)";
+  };
 
   function render(report: Report, result: HTMLElement): void {
     const total = report.total || 0;
@@ -265,6 +278,19 @@ import Layout from "../layouts/Layout.astro";
         report.pages.map((row) => [row.page_path ?? "—", String(row.visits ?? 0)]),
         "まだ記録がありません。",
       ),
+      report.likes === undefined
+        ? `<section class="visits-block glass"><h2>GOOD(ページ別)</h2><p class="empty">データベースの集計関数が古いため、まだ表示できません。supabase/likes-report.sql を SQL Editor で実行すると出ます。</p></section>`
+        : table(
+            `GOOD(ページ別・全期間 / ${periodLabel(report.days)})`,
+            ["ページ", "全期間", periodLabel(report.days), "最後のGOOD"],
+            report.likes.map((row) => [
+              likePageLabel(String(row.page_id ?? "")),
+              String(row.total ?? 0),
+              String(row.recent ?? 0),
+              when(row.last_liked),
+            ]),
+            "まだGOODはありません。",
+          ),
       table(
         "直近の閲覧",
         ["日時", "ページ", "場所", "回線", "端末", "参照元", "新規/再訪", "滞在"],

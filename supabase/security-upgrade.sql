@@ -778,6 +778,21 @@ begin
         limit 30
       ) t
     ),
+    -- GOOD の数(ページごと)。期間に関係なく全期間の合計と、期間内に付いた数。
+    -- 押した人を特定する voter_key は返さない。
+    'likes', (
+      select coalesce(jsonb_agg(to_jsonb(t) order by t.total desc, t.page_id), '[]'::jsonb) from (
+        select
+          page_id,
+          count(*) as total,
+          count(*) filter (where created_at >= v_since) as recent,
+          max(created_at) as last_liked
+        from public.site_likes
+        group by 1
+        order by count(*) desc, 1
+        limit 100
+      ) t
+    ),
     'recent', (
       select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc), '[]'::jsonb) from (
         select
