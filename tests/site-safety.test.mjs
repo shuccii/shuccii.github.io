@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applySiteEdits } from "../src/lib/site-edits.ts";
-import { pickBackgroundIndex, selectBackgroundMedia } from "../src/lib/background.ts";
+import { pickFromShuffle, selectBackgroundMedia } from "../src/lib/background.ts";
 import { readStorage, writeStorage, removeStorage } from "../src/lib/storage.ts";
 
 test("site text edits preserve other data and reject invalid batches atomically", () => {
@@ -27,12 +27,35 @@ test("prototype aliases, inherited fields, empty paths and oversized text are re
 test("background selection handles empty, single-image and video-only catalogs", () => {
   const image = { id: "photo", type: "image", url: "/photo", mobileUrl: "/photo", brightness: 100 };
   const video = { id: "film", type: "video", url: "/film" };
-  assert.equal(pickBackgroundIndex([], -1, true, null), -1);
-  assert.equal(pickBackgroundIndex([image], 0, true, "photo"), 0);
-  assert.equal(pickBackgroundIndex([video], -1, true, null), 0);
-  assert.equal(pickBackgroundIndex([image, video], -1, true, null), 0);
-  assert.equal(pickBackgroundIndex([image, video], 0, false, null), 1);
-  assert.equal(pickBackgroundIndex([image, { ...image, id: "other" }], -1, true, "photo"), 1);
+  assert.equal(pickFromShuffle([], [], null, true).index, -1);
+  assert.equal(pickFromShuffle([image], [], "photo", true).index, 0);
+  assert.equal(pickFromShuffle([video], [], null, true).index, 0);
+  assert.equal(pickFromShuffle([image, video], [], null, true).index, 0);
+  assert.equal(pickFromShuffle([image, video], [], "photo", false).index, 1);
+  assert.equal(pickFromShuffle([image, { ...image, id: "other" }], [], "photo", true).index, 1);
+});
+
+test("background shuffle shows every item once per round and never repeats back to back", () => {
+  const media = Array.from({ length: 7 }, (_, i) => ({ id: `p${i}`, type: i === 3 ? "video" : "image", url: `/p${i}`, mobileUrl: `/p${i}`, brightness: 100 }));
+  let queue = [];
+  let last = null;
+  const seen = [];
+  for (let n = 0; n < 70; n++) {
+    const pick = pickFromShuffle(media, queue, last, n % 10 === 0);
+    assert.ok(pick.index >= 0);
+    const id = media[pick.index].id;
+    assert.notEqual(id, last);
+    if (n % 10 === 0) assert.equal(media[pick.index].type, "image");
+    seen.push(id);
+    queue = pick.queue;
+    last = id;
+  }
+  assert.equal(new Set(seen.slice(0, 7)).size, 7);
+  assert.equal(new Set(seen.slice(7, 14)).size, 7);
+  // 保存された並びに、もう無い画像や重複が混じっていても無視する
+  const cleaned = pickFromShuffle(media, ["gone", "p1", "p1", "p2"], null, false);
+  assert.equal(media[cleaned.index].id, "p1");
+  assert.deepEqual(cleaned.queue, ["p2"]);
 });
 
 test("storage helpers tolerate blocked access to the storage object itself", () => {

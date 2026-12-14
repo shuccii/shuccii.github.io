@@ -5,14 +5,41 @@ type Media = { id: string; url: string } & (
   | { type: "video" }
 );
 
-export function pickBackgroundIndex(media: Media[], last: number, first: boolean, previous: string | null): number {
-  const all = media.map((_, index) => index);
-  const eligible = all.filter((index) => index !== last && (!first || media[index].type === "image"));
-  const preferred = eligible.filter((index) => !first || media[index].id !== previous);
-  const pool = preferred.length ? preferred : eligible.length ? eligible : all;
-  if (!pool.length) return -1;
-  const random = crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
-  return pool[Math.floor(random * pool.length)];
+const randomUnit = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
+
+/**
+ * シャッフル順(袋から1枚ずつ引く方式)で次の背景を選ぶ。
+ * 一巡するまで同じ画像は出さず、一巡したら並べ直す。並べ直した直後も、直前の1枚を先頭にしない。
+ * queue はまだ出していない背景の id の並び(ページをまたいで保存する)。
+ * first(ページを開いた直後)は動画を避け、静止画を先に出す。動画は queue に残す。
+ */
+export function pickFromShuffle(
+  media: Media[],
+  queue: string[],
+  lastId: string | null,
+  first: boolean,
+  random: () => number = randomUnit,
+): { index: number; queue: string[] } {
+  if (!media.length) return { index: -1, queue: [] };
+  const ids = new Set(media.map((item) => item.id));
+  let rest = queue.filter((id, i) => ids.has(id) && queue.indexOf(id) === i);
+  const refill = () => {
+    const order = media.map((item) => item.id);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    if (order.length > 1 && order[0] === lastId) order.push(order.shift() as string);
+    return order;
+  };
+  const usable = (id: string) => !first || media.find((item) => item.id === id)?.type === "image";
+  if (!rest.some(usable)) rest = [...rest, ...refill().filter((id) => !rest.includes(id))];
+  let pos = rest.findIndex((id) => usable(id) && id !== lastId);
+  if (pos < 0) pos = rest.findIndex(usable);
+  if (pos < 0) pos = 0;
+  const id = rest[pos];
+  rest.splice(pos, 1);
+  return { index: media.findIndex((item) => item.id === id), queue: rest };
 }
 
 /**
@@ -130,8 +157,18 @@ export function initializeBackground(): void {
   };
   const swap = async () => {
     if (paused() || pending) return;
-    const index = pickBackgroundIndex(media, last, first, readStorage("local", "lastInitialBackground"));
+    let saved: string[] = [];
+    try {
+      const parsed = JSON.parse(readStorage("local", "backgroundQueue") || "[]");
+      if (Array.isArray(parsed)) saved = parsed.filter((id): id is string => typeof id === "string");
+    } catch {
+      saved = [];
+    }
+    const lastId = last >= 0 ? media[last].id : readStorage("local", "lastBackground");
+    const { index, queue } = pickFromShuffle(media, saved, lastId, first);
     if (index < 0) return;
+    writeStorage("local", "backgroundQueue", JSON.stringify(queue));
+    writeStorage("local", "lastBackground", media[index].id);
     last = index;
     const controller = new AbortController();
     pending = controller;
@@ -140,7 +177,6 @@ export function initializeBackground(): void {
       const value = await load(layer, media[index], controller.signal);
       if (controller.signal.aborted || paused()) return;
       tone(value);
-      if (first) writeStorage("local", "lastInitialBackground", media[index].id);
       layer.style.opacity = "1";
       const other = layers[1 - showing];
       other.style.opacity = "0";
