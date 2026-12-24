@@ -20,6 +20,8 @@ import Layout from "../layouts/Layout.astro";
 </Layout>
 
 <script>
+  import { track } from "@amplitude/unified";
+
   const input = document.getElementById("search-input") as HTMLInputElement;
   const form = document.getElementById("search-form") as HTMLFormElement;
   const status = document.getElementById("search-status")!;
@@ -124,6 +126,8 @@ import Layout from "../layouts/Layout.astro";
     const q = input.value;
     history.replaceState(null, "", q ? `?q=${encodeURIComponent(q)}` : location.pathname);
     search(q);
+    // 検索語は付けない(ただし autocapture が送るページURLには ?q= が含まれる)。
+    track("Site Search Submitted");
   });
 
   let timer: number | undefined;

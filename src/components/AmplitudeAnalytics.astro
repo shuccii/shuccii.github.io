@@ -1,0 +1,29 @@
+---
+// Amplitude(Browser Unified SDK)の初期化。全ページ共通で1回だけ行う。
+// 自動計測(autocapture)と Session Replay を含む。入力欄の中身は SDK の既定で伏せ字になる。
+// 接続先は Layout.astro の CSP(connect-src)で必要な3ホストだけに絞っている。
+// キーは公開前提の取り込み専用キー。.env の PUBLIC_AMPLITUDE_API_KEY から読む。
+---
+
+<script>
+  import { initAll } from "@amplitude/unified";
+
+  // VisitLogger と同じ約束: 追跡拒否(Do Not Track / Global Privacy Control)を尊重し、
+  // 閲覧記録そのものを表示する /visits/ とローカル管理画面 /admin/ は計測しない。
+  const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
+  const optedOut = nav.doNotTrack === "1" || nav.globalPrivacyControl === true;
+  const privatePage = /^\/(visits|admin)(\/|$)/.test(location.pathname);
+
+  if (!optedOut && !privatePage) {
+    const amplitudeKey = import.meta.env.PUBLIC_AMPLITUDE_API_KEY;
+    if (!amplitudeKey) {
+      console.error("[amplitude] PUBLIC_AMPLITUDE_API_KEY is not set — no events will be sent");
+    } else {
+      initAll(amplitudeKey, {
+        serverZone: "US",
+        analytics: { autocapture: true },
+        sessionReplay: { sampleRate: 1 },
+      });
+    }
+  }
+</script>

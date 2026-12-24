@@ -1,6 +1,7 @@
 ---
 import { getBackgroundMedia } from "../lib/media";
 import VisitLogger from "../components/VisitLogger.astro";
+import AmplitudeAnalytics from "../components/AmplitudeAnalytics.astro";
 import { getImage } from "astro:assets";
 import initialBackgroundSource from "../assets/backgrounds/bg-city-dusk.jpg";
 import SupportLink from "../components/SupportLink.astro";
@@ -76,6 +77,10 @@ const supabaseConnectSrc = (() => {
   }
 })();
 
+// Amplitude の送信先(イベント、Session Replay、その設定)。ワイルドカードは使わない。
+const amplitudeConnectSrc =
+  "https://api2.amplitude.com https://api-sr.amplitude.com https://sr-client-cfg.amplitude.com";
+
 const csp = [
   "default-src 'self'",
   "base-uri 'self'",
@@ -90,7 +95,7 @@ const csp = [
   "media-src 'self' blob:",
   "font-src 'self'",
   `frame-src ${embedOrigins.join(" ")}`,
-  `connect-src 'self' ${supabaseConnectSrc} https://cloudflareinsights.com https://ipwho.is https://get.geojs.io https://api.github.com` +
+  `connect-src 'self' ${supabaseConnectSrc} https://cloudflareinsights.com https://ipwho.is https://get.geojs.io https://api.github.com ${amplitudeConnectSrc}` +
     (import.meta.env.DEV ? " http://localhost:* ws://localhost:*" : ""),
   "upgrade-insecure-requests",
 ].join("; ");
@@ -511,6 +516,9 @@ const activeSns = snsDefs.filter((s) => (sns[s.key] ?? "").trim() !== "");
 
     <!-- 地域(国・都道府県・市区町村)だけのアクセス記録 -->
     {!import.meta.env.DEV && <VisitLogger />}
+
+    <!-- Amplitude(DNT / GPC のブラウザと /visits/ /admin/ では動かない) -->
+    <AmplitudeAnalytics />
 
     <!-- Cloudflare Web Analytics -->
     {!import.meta.env.DEV && (
