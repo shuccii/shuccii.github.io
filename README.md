@@ -144,6 +144,7 @@ Supabase DashboardのTable Editorで `site_feedback` を開きます。確認済
 ## アクセスの記録を見る(自分だけ)
 
 閲覧状況を Supabase に記録し、合言葉付きの `/visits/` で自分だけが見られるようにしています。
+この節の「保存しない項目」は Supabase の記録についての説明です。Amplitude の扱いは次の節に分けて書きます。
 Cloudflare Web Analytics では分からない県・市、参照元、回線、再訪、滞在時間を見るための仕組みです。
 
 - 記録する項目: ページのパス、粗い地域(国・都道府県・市区町村)、回線の提供元(例: 大学名・
@@ -182,6 +183,45 @@ on conflict (name) do update set key_hash = excluded.key_hash;
 
 地域は IP アドレスからの推定なので、携帯回線や職場のネットワーク経由では実際の場所と
 離れた県・市が出ることがあります。
+
+## Amplitude(行動の計測と画面の記録)
+
+サイト内での使われ方を知るために、[Amplitude](https://amplitude.com/) の Browser Unified SDK を使います。
+上の Supabase の記録とは別の仕組みで、データは外部サービスの Amplitude(米国リージョン)に送られます。
+
+- 送る内容: ページの閲覧(URL を含む)、クリックなどの操作、流入元、ブラウザや端末の情報
+- 独自のイベント: 検索フォームを送信したときの `Site Search Submitted`。イベントに検索語は付けませんが、
+  検索後のページ URL に `?q=検索語` が入るため、自動計測を通じて検索語も届きます
+- Session Replay: 訪問者の画面の動きを記録し、あとから再生できます。対象は全セッション(`sampleRate: 1`)です。
+  入力欄の中身は SDK の既定で伏せ字になりますが、ページに表示された文章(検索結果の見出しに出る検索語など)は
+  記録されます。伏せ字の強さは Amplitude の管理画面の設定でも変わります
+- 識別子: 同じブラウザからの訪問をまとめるため、ランダムな端末 ID をブラウザに保存して Amplitude に送ります。
+  Supabase の記録と違い、個々のブラウザの行動を続けて追える仕組みです
+- IP アドレス: SDK の既定のままなので、通信元の IP アドレスが地域の推定などに使われます
+
+計測しない場合:
+
+- ブラウザが Do Not Track / Global Privacy Control を出しているとき
+- `/visits/` と `/admin/`
+- `PUBLIC_AMPLITUDE_API_KEY` が設定されていないとき(コンソールにエラーを出し、何も送りません)
+
+Supabase の記録と違い、キーを設定していれば `localhost` での閲覧も送られます。
+
+設定: ローカルでは `.env` に取り込み専用の公開キーを書きます。公開サイトで動かすには、
+`.github/workflows/deploy.yml` の `build` の `env` に設定した同じ項目を使います。
+Secret Key は使いません。ブラウザやリポジトリへ絶対に置かないでください。
+
+```env
+PUBLIC_AMPLITUDE_API_KEY=YOUR_PROJECT_API_KEY
+```
+
+接続先は `src/layouts/Layout.astro` の CSP で3ホストに絞っています。`script-src` は緩めていないため、
+Guides and Surveys は動かず、Session Replay の worker も止まって通常の処理に切り替わります
+(どちらもコンソールにエラーが出ますが、イベントの送信には影響しません)。
+
+訪問者への案内は、全ページのフッターと `/feedback/` のフォーム下に載せています。計測の内容を変えたら案内も直してください。
+
+初期化は `src/components/AmplitudeAnalytics.astro` にあります。
 
 ## ビルド
 

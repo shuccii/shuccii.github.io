@@ -48,6 +48,8 @@ jobs:
       # 監査指摘 #11 として保留中。ここを変えるとコメント欄が止まるので単独で対応する。
       PUBLIC_SUPABASE_URL: https://amqicgnuahpxjurstojz.supabase.co
       PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_A2Z0V9Sj-se0zRkqZa4T4g_SPo0cO_b
+      # Amplitude の取り込み専用キー。ブラウザへ配信される公開値(Secret Key ではない)。
+      PUBLIC_AMPLITUDE_API_KEY: e0a183995364cab1e1115f5713f1c38f
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

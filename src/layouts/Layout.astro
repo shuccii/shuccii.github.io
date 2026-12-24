@@ -350,6 +350,10 @@ const activeSns = snsDefs.filter((s) => (sns[s.key] ?? "").trim() !== "");
           >
           <SupportLink footer />
         </p>
+        <p class="analytics-note">
+          このサイトでは、使われ方を知るために Amplitude で閲覧・操作と画面の動きを記録しています(入力欄の中身は伏せ字)。
+          ブラウザの「追跡拒否」(Do Not Track / Global Privacy Control)を有効にすると、Amplitude では記録しません。
+        </p>
       </div>
     </footer>
 
@@ -1145,6 +1149,12 @@ const activeSns = snsDefs.filter((s) => (sns[s.key] ?? "").trim() !== "");
 
   .site-footer p {
     margin: 0;
+  }
+
+  .site-footer .analytics-note {
+    margin-top: 0.6rem;
+    font-size: 0.72rem;
+    line-height: 1.7;
   }
 
   /* SNSアイコン */
