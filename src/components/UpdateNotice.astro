@@ -1,0 +1,184 @@
+---
+// 再訪した人にだけ、前回から増えたものを知らせる(トップページのタイトル下)。
+// 覚えるのは見たものの目印とトップを開いた時刻だけ。ブラウザ内に置き、どこにも送らない。
+import type { UpdateItem } from "../lib/site-updates";
+
+interface Props {
+  items: UpdateItem[];
+}
+
+const { items } = Astro.props;
+---
+
+<section
+  id="update-notice"
+  class="update-notice glass"
+  aria-labelledby="update-notice-title"
+  data-items={JSON.stringify(items)}
+  hidden
+>
+  <p id="update-notice-title" class="notice-title"></p>
+  <ul class="notice-list"></ul>
+  <p class="notice-actions">
+    <a href="#updates">最近の更新をすべて見る ↓</a>
+    <button type="button" class="notice-close">閉じる ×</button>
+  </p>
+</section>
+
+<script>
+  import { buildNotice, dismiss, openTop, parseState } from "../lib/site-updates";
+  import type { NoticeRow, UpdateItem } from "../lib/site-updates";
+  import { readStorage, writeStorage } from "../lib/storage";
+
+  const STATE_KEY = "site-updates-v1";
+  const labels = { blog: "BLOG", works: "WORKS", photo: "PHOTO", video: "VIDEO" };
+
+  const notice = document.getElementById("update-notice")!;
+  const list = notice.querySelector<HTMLElement>(".notice-list")!;
+  const items = JSON.parse(notice.dataset.items!) as UpdateItem[];
+  const ids = items.map((item) => item.id);
+
+  const span = (className: string, text: string) => {
+    const element = document.createElement("span");
+    element.className = className;
+    element.textContent = text;
+    return element;
+  };
+
+  const renderRow = (row: NoticeRow) => {
+    const link = document.createElement("a");
+    link.href = row.url;
+    const [, month, day] = row.date.split("-").map(Number);
+    link.append(
+      span("notice-kind", labels[row.kind]),
+      span("notice-date", row.date ? `${month}/${day}` : ""),
+      span("notice-name", row.title),
+    );
+    const li = document.createElement("li");
+    li.append(link);
+    return li;
+  };
+
+  const markCards = (newIds: string[]) => {
+    const isNew = new Set(newIds);
+    document.querySelectorAll<HTMLElement>("[data-update-id]").forEach((card) => {
+      const badge = card.querySelector<HTMLElement>(".update-new");
+      if (badge) badge.hidden = !isNew.has(card.dataset.updateId!);
+    });
+  };
+
+  const { state, newIds } = openTop(parseState(readStorage("local", STATE_KEY)), ids, Date.now());
+  writeStorage("local", STATE_KEY, JSON.stringify(state));
+
+  const { total, hidden, rows } = buildNotice(items, newIds);
+  if (total > 0 && state.previousAt !== null) {
+    const last = new Date(state.previousAt);
+    // 狭い画面では、文の切れ目で折り返す
+    notice.querySelector(".notice-title")!.replaceChildren(
+      span("notice-phrase", "おかえりなさい。"),
+      span("notice-phrase", `前回(${last.getMonth() + 1}/${last.getDate()})から ${total}件 増えました`),
+    );
+    list.replaceChildren(...rows.map(renderRow));
+    if (hidden > 0) {
+      const rest = document.createElement("li");
+      rest.className = "notice-rest";
+      rest.textContent = `ほか ${hidden}件`;
+      list.append(rest);
+    }
+    notice.hidden = false;
+    markCards(newIds);
+  }
+
+  notice.querySelector(".notice-close")!.addEventListener("click", () => {
+    writeStorage("local", STATE_KEY, JSON.stringify(dismiss(state, ids)));
+    notice.hidden = true;
+    markCards([]);
+  });
+</script>
+
+<style>
+  .update-notice {
+    --glass-radius: 16px;
+    max-width: 36rem;
+    margin-bottom: 2.1rem;
+    padding: 1.1rem 1.3rem 0.9rem;
+    color: var(--text);
+    text-shadow: 0 1px 12px var(--text-shadow);
+  }
+
+  .update-notice[hidden] {
+    display: none;
+  }
+
+  /* 中のリンクを押す面なので、面全体は動かさない */
+  .update-notice.glass:hover,
+  .update-notice.glass:active {
+    --glass-scale: 1;
+  }
+
+  .notice-title {
+    margin: 0 0 0.5rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    line-height: 1.7;
+  }
+
+  .notice-title :global(.notice-phrase) {
+    display: inline-block;
+  }
+
+  .notice-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* 行は script が作るため、スコープの外から指定する */
+  .notice-list :global(a) {
+    display: grid;
+    grid-template-columns: 3.9rem 2.9rem minmax(0, 1fr);
+    align-items: baseline;
+    padding: 0.32rem 0;
+    font-size: 0.86rem;
+    line-height: 1.6;
+    color: inherit;
+  }
+
+  .notice-list :global(.notice-kind) {
+    font-size: 0.62rem;
+    letter-spacing: 0.2em;
+    color: var(--tile-accent);
+  }
+
+  .notice-list :global(.notice-date),
+  .notice-list :global(.notice-rest) {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+  }
+
+  .notice-list :global(.notice-rest) {
+    padding: 0.32rem 0 0.32rem 6.8rem;
+  }
+
+  .notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.2rem 1rem;
+    margin: 0.4rem 0 0;
+    font-size: 0.78rem;
+  }
+
+  .notice-close {
+    padding: 0.3rem 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .notice-actions a {
+    padding: 0.3rem 0;
+  }
+</style>

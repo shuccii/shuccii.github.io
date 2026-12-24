@@ -184,6 +184,18 @@ on conflict (name) do update set key_hash = excluded.key_hash;
 地域は IP アドレスからの推定なので、携帯回線や職場のネットワーク経由では実際の場所と
 離れた県・市が出ることがあります。
 
+## 再訪した人へのお知らせ
+
+前にもトップページを開いた人には、タイトルの下に「前回から増えたもの」(ブログ・作ったもの・写真・動画)を出します。
+下の「最近の更新」にも `NEW` が付きます。初めての人と、何も増えていない人には出ません。
+
+- 前に見たものの目印とトップを開いた時刻を、ブラウザの `localStorage`(`site-updates-v1`)に覚えて比べます。
+  この機能からはどこにも送りません
+- 前にトップを開いてから30分以上たつと、新しい訪問とみなします
+- 記事などのファイル名を変えると、新しいものとして扱われます
+
+判定は `src/lib/site-updates.ts`、表示は `src/components/UpdateNotice.astro` にあります。
+
 ## Amplitude(行動の計測と画面の記録)
 
 サイト内での使われ方を知るために、[Amplitude](https://amplitude.com/) の Browser Unified SDK を使います。

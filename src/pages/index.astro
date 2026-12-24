@@ -2,14 +2,51 @@
 import Layout from "../layouts/Layout.astro";
 import { getCollection } from "astro:content";
 import { Image, getImage } from "astro:assets";
-import { getTopPageTileMedia, getPhotos } from "../lib/media";
+import UpdateNotice from "../components/UpdateNotice.astro";
+import { getTopPageTileMedia, getPhotos, getVideos } from "../lib/media";
+import type { UpdateItem } from "../lib/site-updates";
 import site from "../data/site.json";
 
-const posts = (await getCollection("blog")).sort(
-  (a, b) => b.data.date.getTime() - a.data.date.getTime(),
-);
-const recentPosts = posts.slice(0, 8);
-const recentPhotos = getPhotos().slice(0, 4);
+const posts = await getCollection("blog");
+const works = await getCollection("works");
+const photos = getPhotos();
+const recentPhotos = photos.slice(0, 4);
+
+// ブログと作ったものを合わせて、日付の新しい順に並べる
+const entries = [
+  ...posts.map((post) => ({
+    id: `blog:${post.id}`,
+    kind: "blog" as const,
+    url: `/blog/${post.id}/`,
+    data: post.data,
+    media: [
+      ...post.data.photos.map((file) => `photo:${file}`),
+      ...post.data.videos.map((file) => `video:${file}`),
+    ],
+  })),
+  ...works.map((work) => ({
+    id: `works:${work.id}`,
+    kind: "works" as const,
+    url: (work.body ?? "").trim() ? `/works/${work.id}/` : "/works/",
+    data: work.data,
+    media: [],
+  })),
+].sort((a, b) => b.data.date.getTime() - a.data.date.getTime());
+const recentEntries = entries.slice(0, 8);
+
+// 再訪した人への「前回から増えたもの」の判定に使う、いま載っているものの一覧
+const updateItems: UpdateItem[] = [
+  ...entries.map(({ id, kind, url, data, media }) => ({
+    id,
+    kind,
+    url,
+    title: data.title,
+    date: data.date.toISOString().slice(0, 10),
+    ...(media.length > 0 && { media }),
+  })),
+  ...photos.map(({ file }) => ({ id: `photo:${file}`, kind: "photo" as const })),
+  ...getVideos().map(({ file }) => ({ id: `video:${file}`, kind: "video" as const })),
+];
 
 const fmt = (d: Date) =>
   `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
@@ -58,6 +95,8 @@ const blocks = await Promise.all(
     <p class="hero-en" data-edit="home.titleEn">{site.home.titleEn}</p>
     <h1 class="hero-title" data-edit="home.title">{site.home.title}</h1>
     <p class="hero-byline" data-edit="home.byline">{site.home.byline}</p>
+
+    <UpdateNotice items={updateItems} />
 
     <div class="manifesto">
       <p class="m-line" data-edit="home.manifesto1">{site.home.manifesto1}</p>
@@ -113,35 +152,41 @@ const blocks = await Promise.all(
     }
   </section>
 
-  <div class="section-head">
+  <div class="section-head" id="updates">
     <span class="section-ghost" aria-hidden="true">Updates</span>
     <h2 class="section-title">最近の更新</h2>
   </div>
   <p class="updates-hint">→ 横にスクロールできます</p>
   <div class="updates-strip">
     {
-      recentPosts.map((post) => (
-        <a class="update-card glass" href={`/blog/${post.id}/`}>
-          <span class="update-type">BLOG</span>
-          <span class="update-date">{fmt(post.data.date)}</span>
-          <span class="update-title">{post.data.title}</span>
-          {post.data.description && (
-            <span class="update-desc">{post.data.description}</span>
+      recentEntries.map((entry) => (
+        <a class="update-card glass" href={entry.url} data-update-id={entry.id}>
+          <span class="update-type">
+            {entry.kind === "blog" ? "BLOG" : "WORKS"}
+            <span class="update-new" hidden>NEW</span>
+          </span>
+          <span class="update-date">{fmt(entry.data.date)}</span>
+          <span class="update-title">{entry.data.title}</span>
+          {entry.data.description && (
+            <span class="update-desc">{entry.data.description}</span>
           )}
         </a>
       ))
     }
     {
       recentPhotos.map((photo) => (
-        <a class="update-card photo-card glass" href="/photos/">
+        <a class="update-card photo-card glass" href="/photos/" data-update-id={`photo:${photo.file}`}>
           <Image src={photo.image} alt={photo.name} width={480} loading="lazy" />
-          <span class="update-type">PHOTO</span>
+          <span class="update-type">
+            PHOTO
+            <span class="update-new" hidden>NEW</span>
+          </span>
           <span class="update-title">{photo.name}</span>
         </a>
       ))
     }
     {
-      recentPosts.length === 0 && recentPhotos.length === 0 && (
+      recentEntries.length === 0 && recentPhotos.length === 0 && (
         <p>まだ更新がありません。</p>
       )
     }
@@ -520,6 +565,7 @@ const blocks = await Promise.all(
   /* 最近の更新 */
   .section-head {
     position: relative;
+    scroll-margin-top: 3rem;
     padding-top: clamp(4rem, 7vw, 6rem);
     margin-bottom: 0.75rem;
   }
@@ -585,6 +631,16 @@ const blocks = await Promise.all(
     font-size: 0.62rem;
     letter-spacing: 0.3em;
     color: var(--tile-accent);
+  }
+
+  .update-new:not([hidden]) {
+    display: inline-block;
+    margin-left: 0.5rem;
+    padding: 0.05rem 0.4rem 0.05rem 0.5rem;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-size: 0.56rem;
+    letter-spacing: 0.14em;
   }
 
   .update-date {
