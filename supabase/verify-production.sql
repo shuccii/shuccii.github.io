@@ -24,4 +24,16 @@ union all select 'table:'||relname, relrowsecurity and
   not has_table_privilege('authenticated',oid,'select,insert,update,delete') from tables
 union all select 'all_private_tables_exist', count(*)=8 from tables
 union all select 'report_has_no_sleep', coalesce(bool_and(position('pg_sleep' in prosrc)=0),false)
-  from pg_proc where pronamespace='public'::regnamespace and proname='get_site_visit_report';
+  from pg_proc where pronamespace='public'::regnamespace and proname='get_site_visit_report'
+union all select 'page_id_length_checks_exist',
+  exists (select 1 from pg_constraint where conname='site_comments_page_id_len_chk' and conrelid='public.site_comments'::regclass)
+  and exists (select 1 from pg_constraint where conname='site_likes_page_id_len_chk' and conrelid='public.site_likes'::regclass)
+union all select 'moderation_helpers_are_private',
+  (select count(*)=2 and coalesce(bool_and(
+    not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
+  ), false)
+   from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+   where n.nspname='site_private' and p.proname in ('normalize_for_moderation', 'has_excessive_repetition'))
+union all select 'writers_have_no_backreference_regex',
+  coalesce(bool_and(position('(.)\1{19,}' in prosrc)=0), false)
+  from pg_proc where pronamespace='public'::regnamespace and proname in ('submit_site_comment', 'submit_private_feedback');

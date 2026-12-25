@@ -105,18 +105,25 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_client_hash text := encode(extensions.digest(p_client_key::text, 'sha256'), 'hex');
-  v_path text := trim(p_page_path);
-  v_referrer text := lower(trim(coalesce(p_referrer_host, '')));
+  v_client_hash text;
+  v_path text;
+  v_referrer text;
   v_token uuid := gen_random_uuid();
 begin
+  if p_page_path is null or octet_length(p_page_path) > 800 then
+    return null;
+  end if;
+  v_path := trim(p_page_path);
   -- サイト内のパスだけを受け付ける(URL や長大な文字列を弾く)
-  if v_path !~ '^/[[:alnum:]ぁ-んァ-ヶ一-龠々ー%._~/-]*$' or char_length(v_path) > 200 then
+  if v_path is null or char_length(v_path) > 200 or v_path !~ '^/[[:alnum:]ぁ-んァ-ヶ一-龠々ー%._~/-]*$' then
     return null;
   end if;
 
   if p_client_key is null then return null; end if;
   if not site_private.allow_site_write('visit') then return null; end if;
+
+  v_client_hash := encode(extensions.digest(p_client_key::text, 'sha256'), 'hex');
+  v_referrer := lower(trim(coalesce(p_referrer_host, '')));
 
   -- ブラウザUUIDによる補助制御。全体予算は上で別途検査する。
   -- 1時間あたり120件まで。連投・いたずらでテーブルが膨らむのを防ぐ。
@@ -378,7 +385,7 @@ begin
     'likes', (
       select coalesce(jsonb_agg(to_jsonb(t) order by t.total desc, t.page_id), '[]'::jsonb) from (
         select
-          page_id,
+          left(page_id, 200) as page_id,
           count(*) as total,
           count(*) filter (where created_at >= v_since) as recent,
           max(created_at) as last_liked

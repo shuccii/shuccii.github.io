@@ -125,25 +125,53 @@ function stripPng(b) {
 }
 
 const le32 = (n) => new Uint8Array([n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, n >>> 24]);
-function stripWebp(b) {
+const webpKeep = new Set(["VP8X", "VP8 ", "VP8L", "ALPH", "ANIM", "ANMF", "ICCP"]);
+const webpAnmfKeep = new Set(["VP8 ", "VP8L", "ALPH"]);
+function filterWebpChunks(b, start, end, allowed, onChunk) {
   const chunks = [];
-  let orientation = 1;
-  let pos = 12;
-  const riffEnd = Math.min(b.length, 8 + u32(b, 4, true));
-  while (pos + 8 <= riffEnd) {
+  let pos = start;
+  while (pos + 8 <= end) {
     const type = ascii(b, pos, 4);
     const size = u32(b, pos + 4, true);
-    const end = pos + 8 + size + (size & 1);
-    if (pos + 8 + size > b.length) fail("WebPの構造を読み取れませんでした");
-    if (type === "EXIF") orientation = readOrientation(tiffFromExifPayload(b.subarray(pos + 8, pos + 8 + size)));
-    else if (type !== "XMP ") chunks.push(b.slice(pos, Math.min(end, b.length)));
-    pos = end;
+    const dataStart = pos + 8;
+    const dataEnd = dataStart + size;
+    const nextPos = dataEnd + (size & 1);
+    if (dataEnd > end || nextPos > b.length) fail("WebPの構造を読み取れませんでした");
+    if (onChunk && onChunk(type, b.subarray(dataStart, dataEnd))) {
+      pos = nextPos;
+      continue;
+    }
+    if (allowed.has(type)) {
+      if (type === "ANMF") {
+        if (size < 16) fail("WebPの構造を読み取れませんでした");
+        const header = b.subarray(dataStart, dataStart + 16);
+        const nested = concat(filterWebpChunks(b, dataStart + 16, dataEnd, webpAnmfKeep));
+        const body = concat([header, nested]);
+        const pad = body.length & 1 ? new Uint8Array([0]) : new Uint8Array(0);
+        chunks.push(concat([new TextEncoder().encode("ANMF"), le32(body.length), body, pad]));
+      } else {
+        chunks.push(b.slice(pos, Math.min(nextPos, b.length)));
+      }
+    }
+    pos = nextPos;
   }
+  return chunks;
+}
+function stripWebp(b) {
+  let orientation = 1;
+  const riffEnd = Math.min(b.length, 8 + u32(b, 4, true));
+  if (riffEnd < 12) fail("WebPの構造を読み取れませんでした");
+  const chunks = filterWebpChunks(b, 12, riffEnd, webpKeep, (type, payload) => {
+    if (type !== "EXIF") return false;
+    orientation = readOrientation(tiffFromExifPayload(payload));
+    return true;
+  });
   const vp8x = chunks.find((chunk) => ascii(chunk, 0, 4) === "VP8X");
   if (vp8x) vp8x[8] &= ~(0x08 | 0x04);
   if (vp8x && orientation !== 1) {
     const tiff = orientationTiff(orientation);
-    chunks.push(concat([new TextEncoder().encode("EXIF"), le32(tiff.length), tiff]));
+    const pad = tiff.length & 1 ? new Uint8Array([0]) : new Uint8Array(0);
+    chunks.push(concat([new TextEncoder().encode("EXIF"), le32(tiff.length), tiff, pad]));
     vp8x[8] |= 0x08;
   }
   const body = concat(chunks);
@@ -180,14 +208,62 @@ function stripGif(b) {
   return concat(parts);
 }
 
-// 動画: メタデータ箱を同じ大きさの free 箱へ置き換えて中身を 0 で埋める。
+// 動画: ホワイトリスト外のボックスや位置情報トラックを拒否し、
+// メタデータ箱だけを同じ大きさの free 箱へ置き換えて中身を 0 で埋める。
 // 箱の大きさを変えないので、映像・音声データの位置(stco)は変わらない。
 const mp4Containers = new Set(["moov", "trak", "mdia", "minf", "stbl", "edts", "dinf", "mvex", "moof", "traf", "mfra"]);
 const mp4Erase = new Set(["udta", "meta", "uuid", "free", "skip", "wide", "©xyz", "loci", "XMP_"]);
+const mp4KeepLeaf = new Set([
+  "ftyp", "mvhd", "tkhd", "mdhd", "hdlr",
+  "vmhd", "smhd", "hmhd", "nmhd", "gmhd", "gmin", "tmcd",
+  "dref", "stsd", "stts", "ctts", "stsc", "stsz", "stz2",
+  "stco", "co64", "stss", "stsh", "sdtp", "elst",
+  "mehd", "trex", "mfhd", "tfhd", "tfdt", "trun", "tfra", "mfro",
+  "pasp", "colr", "clap", "fiel", "btrt", "cslg", "sgpd", "sbgp",
+  "stps", "tapt", "clef", "prof", "enof", "tref", "iods",
+]);
+const mp4ForbiddenBoxes = new Set(["cmov", "gps ", "GPS ", "gps0", "gdat", "gpmd", "rtmd", "camm", "CTMD", "djmd", "dbgi", "mett"]);
 const allowedHandlers = new Set(["vide", "soun", "tmcd", "meta"]);
+const blockedMetaFormats = new Set(["gpmd", "rtmd", "camm", "CTMD", "djmd", "dbgi", "mett"]);
+const allowedMetaKeyPrefixes = [
+  "com.apple.quicktime.video-orientation",
+  "com.apple.quicktime.detected-face",
+  "com.apple.quicktime.live-photo-info",
+  "com.apple.quicktime.scene-illuminance",
+  "com.apple.quicktime.segment-identifier",
+];
 // 3文字の "gps" はバイナリの表に偶然現れやすいので、長い語だけで判定する。
 const locationText = /location|iso6709|gpscoordinates|©xyz|latitude|longitude|geotag/i;
 const latin1 = new TextDecoder("latin1");
+
+function findBytes(haystack, needle, from = 0) {
+  outer: for (let i = from; i <= haystack.length - needle.length; i++) {
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
+const encAscii = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+const SIG_FREE_GPS = encAscii("freeGPS ");
+const SIG_DEVC = encAscii("DEVC");
+const SIG_GPS5 = encAscii("GPS5");
+const SIG_GPS9 = encAscii("GPS9");
+const SIG_GPSU = encAscii("GPSU");
+const SIG_MDPM = encAscii("MDPM");
+
+function hasMdatLocationSignature(mdatBytes) {
+  if (findBytes(mdatBytes, SIG_FREE_GPS) !== -1) return true;
+  if (findBytes(mdatBytes, SIG_MDPM) !== -1) return true;
+  if (findBytes(mdatBytes, SIG_DEVC) !== -1 && (
+    findBytes(mdatBytes, SIG_GPS5) !== -1 ||
+    findBytes(mdatBytes, SIG_GPS9) !== -1 ||
+    findBytes(mdatBytes, SIG_GPSU) !== -1
+  )) return true;
+  return false;
+}
 
 function readBoxes(b, start, end) {
   const boxes = [];
@@ -209,6 +285,43 @@ function readBoxes(b, start, end) {
   return boxes;
 }
 
+function isAllowedMetaTrack(b, stsd) {
+  if (!stsd || stsd.end - (stsd.start + stsd.header) < 8) return false;
+  const stsdText = latin1.decode(b.subarray(stsd.start, stsd.end));
+  if (locationText.test(stsdText)) return false;
+  let entries;
+  try {
+    entries = readBoxes(b, stsd.start + stsd.header + 8, stsd.end);
+  } catch {
+    return false;
+  }
+  if (!entries.length) return false;
+  for (const entry of entries) {
+    if (blockedMetaFormats.has(entry.type) || entry.type !== "mebx") return false;
+    // mebx 内の keyd キー名は既知の安全な Apple キーだけ許可する。
+    const keys = [];
+    const innerStart = entry.start + entry.header;
+    const keydBytes = encAscii("keyd");
+    let pos = findBytes(b, keydBytes, innerStart);
+    while (pos !== -1 && pos < entry.end) {
+      if (pos < 4 || pos + 8 > entry.end) return false;
+      const boxSize = u32(b, pos - 4);
+      const keyStart = pos + 8;
+      const keyEnd = pos - 4 + boxSize;
+      if (boxSize < 12 || keyEnd > entry.end) return false;
+      keys.push(latin1.decode(b.subarray(keyStart, keyEnd)));
+      pos = findBytes(b, keydBytes, keyEnd);
+    }
+    if (!keys.length) return false;
+    for (const key of keys) {
+      if (!allowedMetaKeyPrefixes.some((prefix) => key === prefix || key.startsWith(`${prefix}.`))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 function stripMp4(input) {
   const b = input.slice();
   const erase = (box) => {
@@ -224,21 +337,34 @@ function stripMp4(input) {
     const handler = hdlr ? ascii(b, hdlr.start + hdlr.header + 8, 4) : "";
     if (!allowedHandlers.has(handler)) fail("位置情報を含む可能性のあるデータトラックがあるため、公開画面からは追加できません");
     if (handler !== "meta") return;
-    // 時系列メタデータの種類(キー名)に位置情報が含まれていれば送らない。
+    // 時系列メタデータは既知の無害な mebx キー以外はすべて拒否する。
     const minf = find(mdiaBoxes, "minf");
     const stbl = minf && find(readBoxes(b, minf.start + minf.header, minf.end), "stbl");
     const stsd = stbl && find(readBoxes(b, stbl.start + stbl.header, stbl.end), "stsd");
-    if (!stsd || locationText.test(latin1.decode(b.subarray(stsd.start, stsd.end)))) {
+    if (!isAllowedMetaTrack(b, stsd)) {
       fail("動画に位置情報を記録するトラックがあるため、公開画面からは追加できません");
     }
   };
   const walk = (start, end, depth) => {
     for (const box of readBoxes(b, start, end)) {
-      if (box.type === "mdat") continue;
+      if (box.type === "mdat") {
+        if (hasMdatLocationSignature(b.subarray(box.start + box.header, box.end))) {
+          fail("映像・音声データ内に位置情報シグネチャが含まれる可能性があるため、公開画面からは追加できません");
+        }
+        continue;
+      }
+      if (box.type === "cmov") {
+        fail("圧縮ヘッダを含む動画は公開画面から処理できません(ローカル管理画面を使ってください)");
+      }
+      if (mp4ForbiddenBoxes.has(box.type) || /^gps/i.test(box.type)) {
+        fail("位置情報を含む可能性のあるボックスがあるため、公開画面からは追加できません");
+      }
       if (mp4Erase.has(box.type)) erase(box);
       else if (mp4Containers.has(box.type)) {
         if (box.type === "trak") checkTrack(box);
         walk(box.start + box.header, box.end, depth + 1);
+      } else if (!mp4KeepLeaf.has(box.type)) {
+        fail("対応していないメタデータ構造を含む動画のため、公開画面からは追加できません(ローカル管理画面を使ってください)");
       }
     }
   };

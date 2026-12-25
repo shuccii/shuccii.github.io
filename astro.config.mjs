@@ -23,6 +23,14 @@ function editApi() {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const url = new URL(req.url ?? "/", "http://localhost");
+        let decodedPath = url.pathname;
+        try { decodedPath = decodeURIComponent(decodedPath); } catch { /* leave raw */ }
+        // 開発サーバー経由で .edit-secret が配信されないよう先に遮断する。
+        if (decodedPath.includes(".edit-secret") || url.pathname.includes(".edit-secret")) {
+          res.statusCode = 403;
+          res.end("Forbidden");
+          return;
+        }
         if (!["/__edit", "/__sanitize-media"].includes(url.pathname)) return next();
         if (req.method !== "POST") return next();
 
@@ -123,6 +131,11 @@ export default defineConfig({
   },
   vite: {
     plugins: [editApi()],
+    server: {
+      fs: {
+        deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", ".edit-secret", "**/.edit-secret"],
+      },
+    },
     build: {
       // 標準版とSafari版のbackdrop-filterを両方残す。
       cssMinify: "esbuild",

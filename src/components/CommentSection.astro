@@ -84,6 +84,11 @@ const {
     <span data-comment-count>読み込み中…</span>
   </div>
   <div class="comments-list" data-comments-list aria-live="polite"></div>
+  <div class="comments-more-wrap" data-comments-more-wrap hidden>
+    <button class="more-comments-button" type="button" data-comments-more>
+      さらにコメントを読み込む
+    </button>
+  </div>
   <p class="setup-notice" data-setup-notice hidden>
     コメント機能の接続設定がまだ完了していません。
   </p>
@@ -141,6 +146,8 @@ const {
     const parentInput = section.querySelector<HTMLInputElement>('input[name="parentId"]');
     const count = section.querySelector<HTMLElement>("[data-character-count]");
     const commentCount = section.querySelector<HTMLElement>("[data-comment-count]");
+    const moreWrap = section.querySelector<HTMLElement>("[data-comments-more-wrap]");
+    const moreButton = section.querySelector<HTMLButtonElement>("[data-comments-more]");
     const likeButton = section.querySelector<HTMLButtonElement>("[data-like-button]");
     const likeCount = section.querySelector<HTMLElement>("[data-like-count]");
     const replying = section.querySelector<HTMLElement>("[data-replying]");
@@ -188,82 +195,118 @@ const {
       }
     };
 
-    const loadComments = async () => {
+    const PAGE_SIZE = 50;
+    let loadedRows: CommentRow[] = [];
+    let hasMore = false;
+
+    const renderCommentList = () => {
       list.replaceChildren();
-      try {
-        const comments = await callRpc("get_site_comments", { p_page_id: pageId });
-        const rows: CommentRow[] = Array.isArray(comments) ? comments : [];
-        if (commentCount) commentCount.textContent = `${rows.length}件`;
+      if (commentCount) {
+        commentCount.textContent = hasMore ? `${loadedRows.length}件+` : `${loadedRows.length}件`;
+      }
+      if (moreWrap) moreWrap.hidden = !hasMore;
 
-        if (rows.length === 0) {
-          const empty = document.createElement("p");
-          empty.className = "comments-empty";
-          empty.textContent = "まだコメントはありません。最初のコメントをどうぞ。";
-          list.append(empty);
-          return;
-        }
+      if (loadedRows.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "comments-empty";
+        empty.textContent = "まだコメントはありません。最初のコメントをどうぞ。";
+        list.append(empty);
+        return;
+      }
 
-        const roots = rows.filter((row) => !row.parent_id);
-        const replies = new Map<string, typeof rows>();
-        rows.forEach((row) => {
-          if (!row.parent_id) return;
-          const current = replies.get(row.parent_id) || [];
-          current.push(row);
-          replies.set(row.parent_id, current);
+      const roots = loadedRows.filter((row) => !row.parent_id);
+      const replies = new Map<string, CommentRow[]>();
+      loadedRows.forEach((row) => {
+        if (!row.parent_id) return;
+        const current = replies.get(row.parent_id) || [];
+        current.push(row);
+        replies.set(row.parent_id, current);
+      });
+
+      const renderComment = (row: CommentRow, isReply = false) => {
+        const article = document.createElement("article");
+        article.className = isReply ? "comment comment-reply" : "comment";
+
+        const avatar = document.createElement("span");
+        avatar.className = "comment-avatar";
+        avatar.textContent = row.author_name.trim().charAt(0).toUpperCase() || "匿";
+        avatar.setAttribute("aria-hidden", "true");
+
+        const content = document.createElement("div");
+        content.className = "comment-content";
+
+        const meta = document.createElement("div");
+        meta.className = "comment-meta";
+        const name = document.createElement("strong");
+        name.textContent = row.author_name;
+        const time = document.createElement("time");
+        time.dateTime = row.created_at;
+        time.textContent = formatDate(row.created_at);
+        meta.append(name, time);
+
+        const body = document.createElement("p");
+        body.className = "comment-body";
+        body.textContent = row.body;
+
+        const reply = document.createElement("button");
+        reply.type = "button";
+        reply.className = "reply-button";
+        reply.textContent = "返信";
+        reply.addEventListener("click", () => {
+          parentInput.value = row.id;
+          if (replyingText) replyingText.textContent = `${row.author_name}さんへ返信中`;
+          replying?.removeAttribute("hidden");
+          textarea.focus();
         });
 
-        const renderComment = (row: CommentRow, isReply = false) => {
-          const article = document.createElement("article");
-          article.className = isReply ? "comment comment-reply" : "comment";
+        content.append(meta, body, reply);
+        article.append(avatar, content);
+        list.append(article);
 
-          const avatar = document.createElement("span");
-          avatar.className = "comment-avatar";
-          avatar.textContent = row.author_name.trim().charAt(0).toUpperCase() || "匿";
-          avatar.setAttribute("aria-hidden", "true");
+        (replies.get(row.id) || []).forEach((child) => renderComment(child, true));
+      };
 
-          const content = document.createElement("div");
-          content.className = "comment-content";
+      roots.forEach((row) => renderComment(row));
+    };
 
-          const meta = document.createElement("div");
-          meta.className = "comment-meta";
-          const name = document.createElement("strong");
-          name.textContent = row.author_name;
-          const time = document.createElement("time");
-          time.dateTime = row.created_at;
-          time.textContent = formatDate(row.created_at);
-          meta.append(name, time);
-
-          const body = document.createElement("p");
-          body.className = "comment-body";
-          body.textContent = row.body;
-
-          const reply = document.createElement("button");
-          reply.type = "button";
-          reply.className = "reply-button";
-          reply.textContent = "返信";
-          reply.addEventListener("click", () => {
-            parentInput.value = row.id;
-            if (replyingText) replyingText.textContent = `${row.author_name}さんへ返信中`;
-            replying?.removeAttribute("hidden");
-            textarea.focus();
-          });
-
-          content.append(meta, body, reply);
-          article.append(avatar, content);
-          list.append(article);
-
-          (replies.get(row.id) || []).forEach((child) => renderComment(child, true));
-        };
-
-        roots.forEach((row) => renderComment(row));
+    const loadComments = async (append = false) => {
+      if (!append) {
+        loadedRows = [];
+        hasMore = false;
+        list.replaceChildren();
+        if (moreWrap) moreWrap.hidden = true;
+      }
+      if (moreButton) moreButton.disabled = true;
+      try {
+        const last = append ? loadedRows.at(-1) : undefined;
+        const comments = await callRpc("get_site_comments", {
+          p_page_id: pageId,
+          p_limit: PAGE_SIZE,
+          p_after_created_at: last?.created_at ?? null,
+          p_after_id: last?.id ?? null,
+        });
+        const rows: CommentRow[] = Array.isArray(comments) ? comments : [];
+        loadedRows = append ? [...loadedRows, ...rows] : rows;
+        hasMore = rows.length === PAGE_SIZE;
+        renderCommentList();
       } catch {
-        if (commentCount) commentCount.textContent = "取得できませんでした";
-        const error = document.createElement("p");
-        error.className = "comments-empty";
-        error.textContent = "コメントを読み込めませんでした。時間をおいて再度お試しください。";
-        list.append(error);
+        if (!append) {
+          if (commentCount) commentCount.textContent = "取得できませんでした";
+          const error = document.createElement("p");
+          error.className = "comments-empty";
+          error.textContent = "コメントを読み込めませんでした。時間をおいて再度お試しください。";
+          list.append(error);
+        } else {
+          status.textContent = "続きのコメントを読み込めませんでした。時間をおいて再度お試しください。";
+        }
+      } finally {
+        if (moreButton) moreButton.disabled = false;
       }
     };
+
+    moreButton?.addEventListener("click", () => {
+      void loadComments(true);
+    });
 
     textarea.addEventListener("input", () => {
       if (count) count.textContent = `${textarea.value.length} / 1000`;
@@ -560,6 +603,32 @@ const {
     margin: 1rem 0 0;
     color: var(--text-muted);
     font-size: 0.84rem;
+  }
+
+  .comments-more-wrap {
+    margin-top: 1rem;
+    text-align: center;
+  }
+
+  .comments-more-wrap[hidden] {
+    display: none;
+  }
+
+  .more-comments-button {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0.45rem 1.1rem;
+    color: var(--accent);
+    background: rgb(255 255 255 / 0.7);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .more-comments-button:disabled {
+    cursor: wait;
+    opacity: 0.55;
   }
 
   @media (max-width: 520px) {

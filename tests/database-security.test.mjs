@@ -108,8 +108,26 @@ test('absolute table and per-page ceilings apply before persistent writes', asyn
   }
   await db.exec("insert into site_comments(page_id,author_name,body) select 'blog/full','x','x' from generate_series(1,500)");
   await assert.rejects(comment(db, 'blog/full'), /上限/);
+  // 却下済みの行は記事上限から外れ、新規コメントを再び受け付ける
+  await db.exec("update site_comments set status='rejected' where id=(select id from site_comments where page_id='blog/full' limit 1)");
+  await comment(db, 'blog/full');
   await comment(db, 'blog/normal');
-  assert.equal((await rpc(db,'anon','select * from get_site_comments($1)',['blog/full'])).rows.length, 500);
+  const firstPage = (await rpc(db,'anon','select * from get_site_comments($1)',['blog/full'])).rows;
+  assert.equal(firstPage.length, 50);
+  assert.ok(!('page_id' in firstPage[0]));
+  const last = firstPage.at(-1);
+  const secondPage = (await rpc(db,'anon','select * from get_site_comments($1,$2,$3,$4)',['blog/full', 1000, last.created_at, last.id])).rows;
+  assert.equal(secondPage.length, 100);
+  // 全ページをたどると承認済み500件ちょうどを取得できる
+  let seen = firstPage.length + secondPage.length;
+  let cursor = secondPage.at(-1);
+  while (true) {
+    const next = (await rpc(db,'anon','select * from get_site_comments($1,$2,$3,$4)',['blog/full', 100, cursor.created_at, cursor.id])).rows;
+    seen += next.length;
+    if (next.length < 100) break;
+    cursor = next.at(-1);
+  }
+  assert.equal(seen, 500);
 });
 
 test('legacy replacement migration keeps limits and repeated setup is safe', async (t) => {
@@ -185,4 +203,46 @@ test('visit report locks after five failed attempts and recovers after fifteen m
   assert.equal((await report('correct-key')).total, 0);
   assert.equal((await report('wrong')).error, 'invalid_key');
   assert.equal((await report('correct-key')).total, 0);
+});
+
+test('moderation rejects oversized input, zero-width evasion, name URLs/terms, repetition, and long page_id before taking budget', async (t) => {
+  const db = await database(t);
+  const hugeCombining = '\u0301'.repeat(10000) + '\u0323'.repeat(10000);
+  await assert.rejects(rpc(db, 'anon', 'select submit_site_comment($1,$2,$3,$4)', ['blog/test', '読者', hugeCombining, null]), /1000文字/);
+  await assert.rejects(rpc(db, 'anon', 'select submit_private_feedback($1,$2,$3,$4)', ['other', '', hugeCombining, randomUUID()]), /2000文字/);
+  assert.equal(await count(db, 'site_private.write_events'), 0);
+
+  // 名前欄のURL・禁止語・ゼロ幅文字挟み込み
+  await assert.rejects(rpc(db, 'anon', 'select submit_site_comment($1,$2,$3,$4)', ['blog/test', 'https://spam.example', 'こんにちは', null]), /URL/);
+  await assert.rejects(rpc(db, 'anon', 'select submit_site_comment($1,$2,$3,$4)', ['blog/test', '死\u200bね', 'こんにちは', null]), /投稿できない表現/);
+  await assert.rejects(rpc(db, 'anon', 'select submit_site_comment($1,$2,$3,$4)', ['blog/test', '読者', '死\u200bね', null]), /投稿できない表現/);
+  await assert.rejects(rpc(db, 'anon', 'select submit_private_feedback($1,$2,$3,$4)', ['other', 'https://spam.example', '意見', randomUUID()]), /URL/);
+  await assert.rejects(rpc(db, 'anon', 'select submit_private_feedback($1,$2,$3,$4)', ['other', '殺\ufeffす', '意見', randomUUID()]), /送信できない表現/);
+
+  // 20文字連続は拒否、19文字連続は許可
+  await assert.rejects(rpc(db, 'anon', 'select submit_site_comment($1,$2,$3,$4)', ['blog/test', '読者', 'あ'.repeat(20), null]), /繰り返す/);
+  await comment(db, 'blog/test');
+  await rpc(db, 'anon', 'select submit_site_comment($1,$2,$3,$4)', ['blog/test', '読者', 'あ'.repeat(19), null]);
+
+  // 201文字の page_id はコメント・GOOD 双方で拒否
+  const longPage = 'blog/' + 'a'.repeat(196);
+  assert.equal(longPage.length, 201);
+  await assert.rejects(comment(db, longPage), /投稿できません/);
+  await assert.rejects(rpc(db, 'anon', 'select * from toggle_site_like($1,$2)', [longPage, randomUUID()]), /GOODできません/);
+
+  // プライベートモデレーション補助関数は anon/authenticated から呼べない
+  await assert.rejects(rpc(db, 'anon', "select site_private.normalize_for_moderation('a')"), /permission denied/);
+  await assert.rejects(rpc(db, 'authenticated', "select site_private.has_excessive_repetition('a', 20)"), /permission denied/);
+});
+
+test('record_site_visit handles null path cleanly and prunes visits older than 2 years when full', async (t) => {
+  const db = await database(t);
+  const nullRes = await rpc(db, 'anon', 'select record_site_visit($1,$2,$3,$4,$5,$6,$7) as token', [null, 'Japan', 'JP', 'Nara', '29', 'Ikoma', randomUUID()]);
+  assert.equal(nullRes.rows[0].token, null);
+  assert.equal(await count(db, 'site_visits'), 0);
+
+  await db.exec("insert into site_visits(page_path, created_at) select '/', now() - interval '3 years' from generate_series(1, 250000)");
+  const token = (await visit(db)).rows[0].record_site_visit;
+  assert.match(token, /^[0-9a-f-]{36}$/);
+  assert.equal(await count(db, 'site_visits'), 1);
 });

@@ -29,16 +29,42 @@ create table if not exists public.site_likes (
 create index if not exists site_likes_page_idx
   on public.site_likes (page_id);
 
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'site_comments_page_id_len_chk'
+      and conrelid = 'public.site_comments'::regclass
+  ) then
+    alter table public.site_comments
+      add constraint site_comments_page_id_len_chk check (char_length(page_id) <= 200);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'site_likes_page_id_len_chk'
+      and conrelid = 'public.site_likes'::regclass
+  ) then
+    alter table public.site_likes
+      add constraint site_likes_page_id_len_chk check (char_length(page_id) <= 200);
+  end if;
+end $$;
+
 alter table public.site_comments enable row level security;
 alter table public.site_likes enable row level security;
 
 revoke all on public.site_comments from anon, authenticated;
 revoke all on public.site_likes from anon, authenticated;
 
-create or replace function public.get_site_comments(p_page_id text)
+drop function if exists public.get_site_comments(text);
+
+create or replace function public.get_site_comments(
+  p_page_id text,
+  p_limit integer default 50,
+  p_after_created_at timestamptz default null,
+  p_after_id uuid default null
+)
 returns table (
   id uuid,
-  page_id text,
   author_name text,
   body text,
   parent_id uuid,
@@ -51,17 +77,25 @@ set search_path = ''
 as $$
   select
     c.id,
-    c.page_id,
     c.author_name,
     c.body,
     c.parent_id,
     c.created_at
   from public.site_comments as c
-  where p_page_id ~ '^blog/[[:alnum:]ぁ-んァ-ヶ一-龠々ー%._-]+$'
+  where p_page_id is not null
+    and char_length(p_page_id) <= 200
+    and p_page_id ~ '^blog/[[:alnum:]ぁ-んァ-ヶ一-龠々ー%._-]+$'
     and c.page_id = p_page_id
     and c.status = 'approved'
-  order by c.created_at asc, c.id
-  limit 500;
+    and (
+      p_after_created_at is null
+      or (c.created_at, c.id) > (
+        p_after_created_at,
+        coalesce(p_after_id, '00000000-0000-0000-0000-000000000000'::uuid)
+      )
+    )
+  order by c.created_at asc, c.id asc
+  limit least(greatest(coalesce(p_limit, 50), 1), 100);
 $$;
 
 create or replace function public.submit_site_comment(
@@ -77,7 +111,10 @@ set search_path = ''
 as $$
 declare
   new_id uuid;
-  normalized_body text := lower(normalize(trim(p_body), NFKC));
+  clean_author text;
+  clean_body text;
+  normalized_author text;
+  normalized_body text;
   blocked_terms text[] := array[
     '死ね',
     '殺す',
@@ -86,30 +123,56 @@ declare
     '住所特定'
   ];
   blocked_term text;
+  normalized_term text;
 begin
-  if p_page_id !~ '^blog/[[:alnum:]ぁ-んァ-ヶ一-龠々ー%._-]+$' then
+  if p_page_id is null
+    or char_length(p_page_id) > 200
+    or p_page_id !~ '^blog/[[:alnum:]ぁ-んァ-ヶ一-龠々ー%._-]+$' then
     raise exception 'このページには投稿できません';
   end if;
 
-  if char_length(trim(p_author_name)) not between 1 and 40 then
+  if p_author_name is null or octet_length(p_author_name) > 256 then
     raise exception '名前は1〜40文字で入力してください';
   end if;
 
-  if char_length(trim(p_body)) not between 1 and 1000 then
+  if p_body is null or octet_length(p_body) > 4500 then
     raise exception 'コメントは1〜1000文字で入力してください';
   end if;
 
-  if (select count(*) from regexp_matches(p_body, 'https?://', 'gi')) > 3 then
+  clean_author := trim(p_author_name);
+  clean_body := trim(p_body);
+
+  if char_length(clean_author) not between 1 and 40 then
+    raise exception '名前は1〜40文字で入力してください';
+  end if;
+
+  if char_length(clean_body) not between 1 and 1000 then
+    raise exception 'コメントは1〜1000文字で入力してください';
+  end if;
+
+  normalized_author := site_private.normalize_for_moderation(clean_author);
+  normalized_body := site_private.normalize_for_moderation(clean_body);
+
+  if clean_author ~* 'https?://' or normalized_author ~* 'https?://' then
+    raise exception '名前にURLは含められません';
+  end if;
+
+  if (select count(*) from regexp_matches(clean_body, 'https?://', 'gi')) > 3 then
     raise exception 'コメントに含められるURLは3件までです';
   end if;
 
   foreach blocked_term in array blocked_terms loop
-    if position(lower(normalize(blocked_term, NFKC)) in normalized_body) > 0 then
+    normalized_term := site_private.normalize_for_moderation(blocked_term);
+    if position(normalized_term in normalized_body) > 0
+      or position(normalized_term in normalized_author) > 0 then
       raise exception '投稿できない表現が含まれています';
     end if;
   end loop;
 
-  if p_body ~ '(.)\1{19,}' then
+  if site_private.has_excessive_repetition(clean_author, 20)
+    or site_private.has_excessive_repetition(normalized_author, 20)
+    or site_private.has_excessive_repetition(clean_body, 20)
+    or site_private.has_excessive_repetition(normalized_body, 20) then
     raise exception '同じ文字を過度に繰り返す投稿は送信できません';
   end if;
 
@@ -127,7 +190,7 @@ begin
     raise exception '投稿が混み合っています。時間を置いてからお試しください';
   end if;
 
-  if (select count(*) from public.site_comments where page_id = p_page_id) >= 500 then
+  if (select count(*) from public.site_comments where page_id = p_page_id and status = 'approved') >= 500 then
     raise exception 'この記事のコメント受付は上限に達しました';
   end if;
 
@@ -140,8 +203,8 @@ begin
   )
   values (
     p_page_id,
-    trim(p_author_name),
-    trim(p_body),
+    clean_author,
+    clean_body,
     p_parent_id,
     'approved'
   )
@@ -165,7 +228,9 @@ as $$
     count(*)::bigint,
     bool_or(l.voter_key = p_voter_key)
   from public.site_likes as l
-  where p_page_id ~ '^blog/[[:alnum:]ぁ-んァ-ヶ一-龠々ー%._-]+$'
+  where p_page_id is not null
+    and char_length(p_page_id) <= 200
+    and p_page_id ~ '^blog/[[:alnum:]ぁ-んァ-ヶ一-龠々ー%._-]+$'
     and l.page_id = p_page_id;
 $$;
 
@@ -181,7 +246,9 @@ as $$
 declare
   is_liked boolean;
 begin
-  if p_page_id !~ '^blog/[[:alnum:]ぁ-んァ-ヶ一-龠々ー%._-]+$' then
+  if p_page_id is null
+    or char_length(p_page_id) > 200
+    or p_page_id !~ '^blog/[[:alnum:]ぁ-んァ-ヶ一-龠々ー%._-]+$' then
     raise exception 'このページにはGOODできません';
   end if;
 
@@ -211,12 +278,12 @@ begin
 end;
 $$;
 
-revoke execute on function public.get_site_comments(text) from public;
+revoke execute on function public.get_site_comments(text, integer, timestamptz, uuid) from public;
 revoke execute on function public.submit_site_comment(text, text, text, uuid) from public;
 revoke execute on function public.get_site_like_state(text, uuid) from public;
 revoke execute on function public.toggle_site_like(text, uuid) from public;
 
-grant execute on function public.get_site_comments(text) to anon, authenticated;
+grant execute on function public.get_site_comments(text, integer, timestamptz, uuid) to anon, authenticated;
 grant execute on function public.submit_site_comment(text, text, text, uuid) to anon, authenticated;
 grant execute on function public.get_site_like_state(text, uuid) to anon, authenticated;
 grant execute on function public.toggle_site_like(text, uuid) to anon, authenticated;

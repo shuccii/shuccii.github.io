@@ -15,6 +15,8 @@
 
 脆弱性や認証情報の露出を発見した場合は、公開 Issue を作成せず、[非公開の意見ボックス](https://shuccii.github.io/feedback/)から報告してください。本文の先頭に `【セキュリティ報告】` と記載し、可能な範囲で次の情報を含めてください。
 
+非公開の意見ボックスが利用できない場合は、GitHub リポジトリの `Security` タブにある Private Vulnerability Reporting（「Report a vulnerability」）からも非公開で報告できます。
+
 - 問題の概要と影響
 - 影響を受ける URL または機能
 - 再現手順

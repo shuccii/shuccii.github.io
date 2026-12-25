@@ -15,10 +15,10 @@ import Layout from "../layouts/Layout.astro";
     </p>
   </header>
 
-  <form class="visits-form glass" data-visits-form>
+  <form class="visits-form glass" method="post" data-visits-form>
     <label>
       <span>合言葉</span>
-      <input type="password" name="key" autocomplete="current-password" required />
+      <input type="password" data-visits-key autocomplete="current-password" required />
     </label>
     <label>
       <span>期間</span>
@@ -30,7 +30,7 @@ import Layout from "../layouts/Layout.astro";
         <option value="365">過去1年</option>
       </select>
     </label>
-    <button class="submit-button" type="submit">表示</button>
+    <button class="submit-button" type="submit" disabled>表示</button>
     <p class="form-status" data-status role="status" aria-live="polite"></p>
   </form>
 
@@ -328,6 +328,8 @@ import Layout from "../layouts/Layout.astro";
   if (form && status && result) setup(form, status, result);
 
   function setup(form: HTMLFormElement, status: HTMLElement, result: HTMLElement): void {
+    const keyInput = form.querySelector<HTMLInputElement>("[data-visits-key]");
+    const submit = form.querySelector<HTMLButtonElement>(".submit-button");
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (!SUPABASE_URL || !SUPABASE_KEY) {
@@ -336,9 +338,8 @@ import Layout from "../layouts/Layout.astro";
         return;
       }
 
-      const key = (form.elements.namedItem("key") as HTMLInputElement).value;
+      const key = keyInput?.value ?? "";
       const days = Number((form.elements.namedItem("days") as HTMLSelectElement).value);
-      const submit = form.querySelector<HTMLButtonElement>(".submit-button");
       if (submit) submit.disabled = true;
       status.className = "form-status";
       status.textContent = "読み込み中…";
@@ -371,6 +372,7 @@ import Layout from "../layouts/Layout.astro";
         if (submit) submit.disabled = false;
       }
     });
+    if (submit) submit.disabled = false;
   }
 </script>
 

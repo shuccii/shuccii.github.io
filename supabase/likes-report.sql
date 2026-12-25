@@ -178,7 +178,7 @@ begin
     'likes', (
       select coalesce(jsonb_agg(to_jsonb(t) order by t.total desc, t.page_id), '[]'::jsonb) from (
         select
-          page_id,
+          left(page_id, 200) as page_id,
           count(*) as total,
           count(*) filter (where created_at >= v_since) as recent,
           max(created_at) as last_liked
