@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
-    "@electric-sql/pglite": "0.6.3",
+    "@electric-sql/pglite": "0.6.4",
     "esbuild": "0.28.2",
     "exiftool-vendored": "39.6.0",
     "typescript": "^6.0.3"
